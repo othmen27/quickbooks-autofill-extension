@@ -1,0 +1,38 @@
+{
+  "manifest_version": 3,
+  "name": "Stinky Winky AutoFill",
+  "version": "1.0",
+  "description": "Parse GotSport + Sports Connect deposits and autofill QuickBooks Online sales receipts. It helps you find time to shower.",
+  "permissions": ["storage", "activeTab", "scripting"],
+  "host_permissions": [
+    "https://qbo.intuit.com/*",
+    "https://app.qbo.intuit.com/*",
+    "https://*.qbo.intuit.com/*",
+    "https://*.intuit.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "48": "icon.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://qbo.intuit.com/*",
+        "https://app.qbo.intuit.com/*",
+        "https://*.qbo.intuit.com/*",
+        "https://*.intuit.com/*",
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "48": "icon.png"
+  }
+}

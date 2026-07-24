@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Stinky Winky</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Syne:wght@400;600;700;800&display=swap');
+
+  :root {
+    --bg: #0d0f14;
+    --surface: #161920;
+    --surface2: #1e2230;
+    --border: #2a2f3d;
+    --accent-select: #4ade80;
+    --accent-rec: #60a5fa;
+    --accent-camp: #c084fc;
+    --accent-elite: #fb923c;
+    --accent-warn: #fb923c;
+    --text: #e8ecf4;
+    --muted: #6b7494;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Syne', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    width: 360px;
+    min-height: 200px;
+  }
+
+  header {
+    padding: 1rem 1.25rem .75rem;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: baseline;
+    gap: .75rem;
+  }
+  header h1 { font-size: 1.1rem; font-weight: 800; letter-spacing: -0.02em; }
+  header span { font-family: 'DM Mono', monospace; font-size: .65rem; color: var(--muted); }
+
+  .tabs {
+    display: flex;
+    gap: .5rem;
+    padding: 0 1.25rem .75rem;
+  }
+  .tab-btn {
+    flex: 1;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--muted);
+    padding: .7rem .6rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: border-color .2s, color .2s, background .2s;
+  }
+  .tab-btn.active {
+    background: var(--surface2);
+    border-color: var(--accent-rec);
+    color: var(--text);
+  }
+
+  .body { padding: 1rem 1.25rem; display: flex; flex-direction: column; gap: .85rem; }
+
+  .block-label {
+    font-size: .62rem;
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: .35rem;
+  }
+
+  textarea {
+    width: 100%;
+    height: 100px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    font-size: .68rem;
+    padding: .6rem;
+    resize: vertical;
+    line-height: 1.5;
+    outline: none;
+    transition: border-color .2s;
+  }
+  textarea:focus { border-color: var(--accent-select); }
+  textarea::placeholder { color: var(--muted); }
+
+  .drop-zone {
+    border: 2px dashed var(--border);
+    border-radius: 8px;
+    padding: 1rem;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .2s, background .2s;
+    position: relative;
+  }
+  .drop-zone:hover { border-color: var(--accent-rec); background: rgba(96,165,250,.04); }
+  .drop-zone input[type=file] {
+    position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+  }
+  .drop-zone .dz-text { font-size: .72rem; color: var(--muted); }
+  .drop-zone .dz-file { font-size: .7rem; color: var(--accent-rec); margin-top: .3rem; font-family: 'DM Mono', monospace; }
+
+  .parse-btn {
+    width: 100%;
+    padding: .65rem;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-family: 'Syne', sans-serif;
+    font-size: .85rem;
+    font-weight: 700;
+    cursor: pointer;
+    letter-spacing: .04em;
+    transition: border-color .2s, background .2s;
+  }
+  .parse-btn:hover { border-color: var(--accent-select); background: rgba(74,222,128,.06); }
+
+  .status {
+    font-size: .75rem;
+    padding: .6rem .85rem;
+    border-radius: 8px;
+    text-align: center;
+    display: none;
+  }
+  .status.ok  { background: rgba(74,222,128,.1); border: 1px solid rgba(74,222,128,.25); color: var(--accent-select); display: block; }
+  .status.err { background: rgba(251,146,60,.1);  border: 1px solid rgba(251,146,60,.3);  color: var(--accent-warn);   display: block; }
+
+  .summary {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: .85rem 1rem;
+    display: none;
+    flex-direction: column;
+    gap: .4rem;
+  }
+  .summary.show { display: flex; }
+  .sum-row { display: flex; justify-content: space-between; align-items: baseline; font-size: .78rem; }
+  .sum-label { color: var(--muted); }
+  .sum-val { font-family: 'DM Mono', monospace; font-size: .82rem; }
+  .sum-val.green { color: var(--accent-select); }
+  .sum-val.blue  { color: var(--accent-rec); }
+  .sum-val.purple{ color: var(--accent-camp); }
+  .sum-val.warn  { color: var(--accent-warn); }
+
+  .clear-btn {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-family: 'Syne', sans-serif;
+    font-size: .72rem;
+    padding: .4rem;
+    border-radius: 7px;
+    cursor: pointer;
+    width: 100%;
+    transition: color .2s, border-color .2s;
+  }
+  .clear-btn:hover { color: var(--text); border-color: var(--accent-warn); }
+
+  .hint {
+    font-size: .7rem;
+    color: var(--muted);
+    text-align: center;
+    line-height: 1.5;
+    padding-bottom: .25rem;
+  }
+  .hint strong { color: var(--accent-rec); }
+
+  .hidden { display: none; }
+  .bill-summary {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: .85rem 1rem;
+    display: none;
+    flex-direction: column;
+    gap: .4rem;
+  }
+  .bill-summary.show { display: flex; }
+  .bill-output {
+    width: 100%;
+    min-height: 120px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: .85rem;
+    color: var(--text);
+    font-family: 'DM Mono', monospace;
+    font-size: .72rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Stinky Winky</h1>
+  <span>AutoFill</span>
+</header>
+
+<div class="tabs">
+  <button class="tab-btn active" id="tab-sales-btn">Sales receipt</button>
+  <button class="tab-btn" id="tab-bills-btn">Bills</button>
+</div>
+
+<div class="body" style="padding-top: .2rem; padding-bottom: 0;">
+  <button class="parse-btn" id="parse-btn">▶ Parse &amp; Save to Extension</button>
+</div>
+
+<div id="tab-sales" class="body">
+  <div>
+    <div class="block-label">GotSport paste payment text</div>
+    <textarea id="gs-paste" placeholder="Paste GotSport payment data here…"></textarea>
+  </div>
+
+  <div>
+    <div class="block-label">Sports Connect CSV upload</div>
+    <div class="drop-zone" id="drop-zone">
+      <input type="file" id="csv-input" accept=".csv, .xlsx">
+      <div class="dz-text">Drop CSV or XLSX, or click to browse</div>
+      <div class="dz-file" id="fname"></div>
+    </div>
+  </div>
+
+  <div class="status" id="status"></div>
+
+  <div class="summary" id="summary"></div>
+
+  <p class="hint">Once parsed, open a <strong>Sales Receipt Or A bill</strong> in QuickBooks, a fill button will appear on the page. XLSX imports will pause between rows so you can confirm each one.</p>
+
+  <button class="clear-btn" id="clear-btn">✕ Clear saved data</button>
+</div>
+
+<div id="tab-bills" class="body hidden">
+  <div>
+    <div class="block-label">Bills upload PDF invoices or XLSX</div>
+    <div class="drop-zone" id="pdf-drop-zone">
+      <input type="file" id="pdf-input" accept=".pdf, .xlsx" multiple>
+      <div class="dz-text">Drop PDF bills or XLSX, or click to browse</div>
+      <div class="dz-file" id="pdf-file-list"></div>
+    </div>
+  </div>
+
+  <button class="parse-btn" id="upload-pdfs-btn">Upload Bills to Local Parser</button>
+  <button class="parse-btn" id="parse-bill-btn" disabled>Parse Current Bill</button>
+  <button class="parse-btn" id="done-bill-btn" disabled>Are you done? Yes</button>
+
+  <div class="status" id="bill-status"></div>
+  <div class="bill-summary" id="bill-summary"></div>
+  <pre class="bill-output" id="bill-output"></pre>
+
+  <p class="hint">Upload PDF bills, review totals, then click <strong>Yes</strong> to move them from <code>pdfs</code> to <code>done_pdfs</code>.</p>
+</div>
+
+<script src="popup.js"></script>
+</body>
+</html>
