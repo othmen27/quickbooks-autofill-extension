@@ -1,4 +1,4 @@
-// Hardcoded for now, but could be made configurable in the future if needed
+// Alot of the features are hardcoded for now, but could be made configurable in the future if needed
 const API_ROOT = 'Put your API root here'; // example: https://api.example.com
 const FIXED_BILL_NO = 'Put Bill Number Here'; // Used for bill parsing to fill in the Bill No field
 
@@ -299,6 +299,7 @@ async function parseRefFeesBillXlsx(file) {
 
   return { billItems, fillMode: 'confirm-between-rows', fillTarget: 'bill', billNo: FIXED_BILL_NO };
 }
+
 const REFEREE_FEE_CATEGORY = '2203 - Referee Fees';
 const REFEREE_FEE_CLASS = 'Recreational';
 
@@ -317,12 +318,19 @@ async function parseRefereeQueueXlsx(file) {
   }
 
   const rows = rowsToObjects(parseSheetRows(decodeXml(sheetXmlBytes), sharedStrings));
-  const queueItems = rows.map((row) => {
+  let skippedCount = 0;
+
+  const queueItems = rows.map((row, i) => {
     const division = String(getRowValue(row, ['Division', 'Devision'])).trim();
-    const amountValue = getRowValue(row, ['TOTAL DUE', 'Total Due', 'TOTAL', 'Total']);
+
+    const amountValue = getRowValue(row, ['TOTAL DUE', 'Total Due', 'TTL AMT', 'Ttl Amt', 'TOTAL', 'Total']);
     const amount = parseMoney(amountValue);
 
-    if (!division || !amount) return null;
+    if (!division || !amount) {
+      skippedCount++;
+      console.warn(`[StinkyWinky] Skipping roster row ${i + 2} (no Division or no usable amount):`, row);
+      return null;
+    }
 
     const coach = String(getRowValue(row, ['Coach', 'COACH'])).trim();
     const firstName = String(getRowValue(row, ['First Name', 'FIRST NAME', 'FirstName'])).trim();
@@ -338,11 +346,15 @@ async function parseRefereeQueueXlsx(file) {
     };
   }).filter(Boolean);
 
-  if (!queueItems.length) {
-    throw new Error('No referee roster rows with a Division and TOTAL DUE were found in the XLSX file');
+  if (skippedCount > 0) {
+    console.warn(`[StinkyWinky] Skipped ${skippedCount} roster row(s) with no Division or no usable amount see warnings above for details.`);
   }
 
-  return { queueItems };
+  if (!queueItems.length) {
+    throw new Error('No referee roster rows with a Division and a usable amount (TOTAL DUE / TTL AMT) were found in the XLSX file');
+  }
+
+  return { queueItems, skippedCount };
 }
 
 function splitCSVLine(line) {
@@ -422,7 +434,7 @@ function parseGotSport(text) {
       const isElite = /elite/i.test(programName);
       const dateMatch = programName.match(/(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+[\d]+[-–][\d]+/i);
       const dateStr = dateMatch ? dateMatch[0] : '';
-      const key = (isElite ? 'ELITE  ' : '') + (dateStr || programName.replace(new RegExp(`${COMPANY_NAME} OC|/${COMPANY_NAME}|${COMPANY_NAME}|Soccer Camp|2026|ELITE`, 'gi'), '').replace(/\s+/g, ' ').trim());
+      const key = (isElite ? 'ELITE  ' : '') + (dateStr || programName.replace(new RegExp(`Chelsea OC|${COMPANY_NAME}\/Chelsea|Chelsea|Soccer Camp|2026|ELITE`, 'gi'), '').replace(/\s+/g, ' ').trim());
       if (!camps[key]) camps[key] = { label: key, dateStr, isElite, total: 0, count: 0 };
       camps[key].total += amt;
       camps[key].count++;
@@ -619,7 +631,7 @@ document.getElementById('parse-btn').addEventListener('click', () => {
         } catch (err) {
           console.warn('[StinkyWinky] Failed localStorage fallback', err);
         }
-        showStatus(`✓ ${lineItems.length} line items saved! Open a QBO Sales Receipt and hit the fill button.`, 'ok');
+        showStatus(`${lineItems.length} line items saved! Open a QBO Sales Receipt and hit the fill button.`, 'ok');
         showSummary(lineItems);
       });
       return;
@@ -642,7 +654,7 @@ document.getElementById('parse-btn').addEventListener('click', () => {
       } catch (err) {
         console.warn('[StinkyWinky] Failed localStorage fallback', err);
       }
-      showStatus(`✓ ${lineItems.length} line items saved! Open a QBO Sales Receipt and hit the fill button.`, 'ok');
+      showStatus(`${lineItems.length} line items saved! Open a QBO Sales Receipt and hit the fill button.`, 'ok');
       showSummary(lineItems);
     });
   })().catch((e) => {
@@ -674,16 +686,18 @@ uploadPdfsBtn.addEventListener('click', async () => {
 
         const total = queueItems.reduce((sum, item) => sum + item.amount, 0);
         billOutputEl.textContent = JSON.stringify(queueItems.slice(0, 5), null, 2) + (queueItems.length > 5 ? `\n... (${queueItems.length} total)` : '');
+        const skippedNote = parsed.skippedCount ? `<div class="sum-row"><span class="sum-label">Skipped rows</span><span class="sum-val warn">${parsed.skippedCount}</span></div>` : '';
         billSummaryEl.innerHTML = `
           <div class="sum-row"><span class="sum-label">File</span><span class="sum-val">${selectedBillSpreadsheetFile.name}</span></div>
           <div class="sum-row"><span class="sum-label">Queue items</span><span class="sum-val green">${queueItems.length}</span></div>
           <div class="sum-row"><span class="sum-label">Total</span><span class="sum-val green">${fmt(total)}</span></div>
           <div class="sum-row"><span class="sum-label">Up first</span><span class="sum-val blue">${queueItems[0]?.label || ''}</span></div>
+          ${skippedNote}
         `;
         billSummaryEl.classList.add('show');
         billFileNames = [];
         updateBillControls();
-        showBillStatus(`✓ Loaded ${queueItems.length} bills into the queue, starting from #1. Go to a Bill page and click Fill.`, 'ok');
+        showBillStatus(`Loaded ${queueItems.length} bills into the queue, starting from #1.${parsed.skippedCount ? ` (${parsed.skippedCount} row(s) skipped see console.)` : ''} Go to a Bill page and click Fill.`, 'ok');
         selectedBillSpreadsheetFile = null;
         selectedPdfFiles = [];
         pdfInput.value = '';
@@ -887,7 +901,7 @@ function showSummary(lineItems) {
 chrome.storage.local.get(['lineItems'], result => {
   if (result.lineItems && result.lineItems.length > 0) {
     showSummary(result.lineItems);
-    showStatus(`✓ ${result.lineItems.length} line items saved,open a QBO Sales Receipt to fill`, 'ok');
+    showStatus(`${result.lineItems.length} line items saved,open a QBO Sales Receipt to fill`, 'ok');
   }
 });
 

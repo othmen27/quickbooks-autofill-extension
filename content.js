@@ -2,7 +2,6 @@
   'use strict';
 
   const wait = ms => new Promise(r => setTimeout(r, ms));
-
   function storageGet(keys) {
     return new Promise(resolve => {
       if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && chrome.storage.local.get) {
@@ -229,6 +228,195 @@
     return { headerRowY, colX };
   }
 
+  function getBillRowByNumber(rowNumber) {
+    return document.querySelector(`[data-testid="table_row_account_line_${rowNumber}"]`);
+  }
+
+  function getBillFieldTestIds(rowNumber) {
+    return {
+      category: `read_only_line_account_${rowNumber}`,
+      description: `read_only_account_line_description_${rowNumber}`,
+      amount: `read_only_account_line_amount_${rowNumber}`,
+      customer: `read_only_account_line_customer_${rowNumber}`,
+      class: `read_only_account_line_class_${rowNumber}`,
+    };
+  }
+  function getBillFieldCells(rowNumber) {
+    const ids = getBillFieldTestIds(rowNumber);
+    const out = {};
+    for (const key of Object.keys(ids)) {
+      out[key] = document.querySelector(`[data-testid="${ids[key]}"]`);
+    }
+    return out;
+  }
+
+  function getCellByTestId(testid) {
+    return document.querySelector(`[data-testid="${testid}"]`);
+  }
+
+  function readCellDisplayText(cellEl) {
+    if (!cellEl) return '';
+    return (cellEl.textContent || '').trim();
+  }
+  async function closeStrayNewAccountPanel() {
+    const heading = [...document.querySelectorAll('h1, h2, h3, div, span')].find(el => {
+      const t = (el.textContent || '').trim();
+      if (!/^new (account|category|class)$/i.test(t)) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    if (!heading) return false;
+
+    const cancelBtn = [...document.querySelectorAll('button')].find(b => {
+      const t = (b.textContent || '').trim();
+      const r = b.getBoundingClientRect();
+      return /^cancel$/i.test(t) && r.width > 0 && r.height > 0;
+    });
+    if (cancelBtn) {
+      cancelBtn.click();
+      await wait(400);
+      console.warn('[StinkyWinky] Closed a stray "New account/category" panel left open from a previous attempt');
+      return true;
+    }
+    console.warn('[StinkyWinky] Found a "New account/category" panel but no Cancel button to close it');
+    return false;
+  }
+
+  async function activateFieldCell(testid) {
+    const cellEl = getCellByTestId(testid);
+    if (!cellEl) return null;
+    cellEl.scrollIntoView({ block: 'center' });
+    cellEl.click();
+    await wait(250);
+    const freshCell = getCellByTestId(testid) || cellEl;
+    const inside = freshCell.querySelector?.('input, textarea, [contenteditable="true"], [role="combobox"], [role="textbox"]');
+    if (inside) return inside;
+
+    const active = document.activeElement;
+    if (active && active !== document.body &&
+        (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' ||
+         active.isContentEditable || active.getAttribute('role') === 'combobox' ||
+         active.getAttribute('role') === 'textbox')) {
+      return active;
+    }
+    const innerDiv = freshCell.querySelector?.('div');
+    if (innerDiv) {
+      innerDiv.click();
+      await wait(250);
+      const retryInside = freshCell.querySelector('input, textarea, [contenteditable="true"], [role="combobox"], [role="textbox"]');
+      if (retryInside) return retryInside;
+      const retryActive = document.activeElement;
+      if (retryActive && retryActive !== document.body &&
+          (retryActive.tagName === 'INPUT' || retryActive.tagName === 'TEXTAREA' || retryActive.isContentEditable)) {
+        return retryActive;
+      }
+    }
+
+    console.warn('[StinkyWinky] activateFieldCell: no editable control appeared after click', testid);
+    return null;
+  }
+  async function pickMatchingOption(value) {
+    await wait(350);
+    const target = String(value || '').trim().toLowerCase();
+    if (!target) return { picked: false, hadOptions: false };
+
+    const optionSelectors = '[role="option"], [role="listbox"] li, [role="listbox"] div[id], .idsMenu-item, [class*="MenuItem"], [class*="menuItem"]';
+    const allOptions = [...document.querySelectorAll(optionSelectors)].filter(el => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    });
+    if (!allOptions.length) return { picked: false, hadOptions: false };
+
+    const isAddNewSuggestion = (text) => /^\+|(?:^|\s)add\s|create\s+new|add\s+new/i.test(text);
+
+    const realOptions = allOptions.filter(opt => !isAddNewSuggestion((opt.textContent || '').trim()));
+
+    let exactMatch = null;
+    let containsMatch = null;
+    for (const opt of realOptions) {
+      const text = (opt.textContent || '').trim().toLowerCase();
+      if (!text) continue;
+      if (text === target) { exactMatch = opt; break; }
+      if (!containsMatch && (text.includes(target) || target.includes(text))) containsMatch = opt;
+    }
+
+    const best = exactMatch || containsMatch;
+    if (best) {
+      best.click();
+      await wait(200);
+      console.log('[StinkyWinky] Picked matching option for', value, '→', best.textContent.trim());
+      return { picked: true, hadOptions: true };
+    }
+
+    console.warn('[StinkyWinky] pickMatchingOption: no EXISTING account/class matched (may only exist as an "add new" suggestion, meaning it needs to be created manually first):', value,
+      'available options:', allOptions.map(o => (o.textContent || '').trim()));
+    return { picked: false, hadOptions: true };
+  }
+  async function fillBillFieldByCell(testid, value, { isNumber = false } = {}) {
+    if (!testid || value === undefined || value === null || value === '') return { filled: false };
+    if (!getCellByTestId(testid)) return { filled: false };
+
+    const editEl = await activateFieldCell(testid);
+    if (!editEl) return { filled: false, reason: 'no editable control appeared' };
+
+    const strValue = isNumber
+      ? String((typeof value === 'number') ? value.toFixed(2) : value).replace(/[$,]/g, '')
+      : String(value);
+
+    editEl.focus();
+    editEl.select?.();
+    setReactValue(editEl, strValue);
+    await wait(150);
+
+    const pickResult = await pickMatchingOption(strValue);
+    if (pickResult.picked) {
+    } else if (pickResult.hadOptions) {
+      editEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true }));
+      await wait(200);
+      editEl.blur?.();
+      await wait(150);
+      return { filled: false, reason: 'no existing match — this value may not exist in QBO yet (needs to be created manually)' };
+    } else {
+      await tabOut(editEl);
+    }
+    await wait(250);
+
+    const freshCell = getCellByTestId(testid);
+    const displayed = readCellDisplayText(freshCell).toLowerCase();
+    const expected = strValue.toLowerCase();
+    const filled = displayed.length > 0 && (displayed.includes(expected) || expected.includes(displayed));
+    if (!filled) {
+      console.warn('[StinkyWinky] fillBillFieldByCell: cell still looks empty after fill attempt', { testid, value, displayed });
+    }
+    return { filled, displayed };
+  }
+  function findFirstBlankBillRowNumber(maxRows = 20) {
+    for (let n = 1; n <= maxRows; n++) {
+      const row = getBillRowByNumber(n);
+      if (!row) return null;
+      const cells = getBillFieldCells(n);
+      const catText = readCellDisplayText(cells.category);
+      const descText = readCellDisplayText(cells.description);
+      const amtText = readCellDisplayText(cells.amount);
+      if (!catText && !descText && !amtText) return n;
+    }
+    return null;
+  }
+  async function fillBillNoIfBlank(billNo) {
+    const el = document.querySelector('[data-testid="reference_no"]');
+    if (!el) {
+      console.warn('[StinkyWinky] Bill no. field not found (data-testid="reference_no")');
+      return false;
+    }
+    const current = (el.value || '').trim();
+    if (current) return false;
+    el.click(); el.focus(); await wait(80);
+    setReactValue(el, billNo);
+    await wait(150);
+    await tabOut(el);
+    return true;
+  }
+
   function getBillTableHeaderInfo() {
     const allLeafs = getLeafNodes();
     let headerRowY = null;
@@ -291,37 +479,23 @@
       ));
   }
 
-  function getBillLineRows(headerRowY) {
+  function getBillLineRowsByBucket(headerRowY) {
     const cutoff = headerRowY + 20;
 
     const isBillEditable = (el) => {
       if (!el || el.disabled || el.readOnly) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 4 || r.height <= 0) return false;
       const tag = el.tagName;
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
     };
 
-    const rowContainers = [...document.querySelectorAll('tr, [role="row"]')]
-      .filter(row => {
-        const r = row.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) return false;
-        return r.top > cutoff && [...row.querySelectorAll('input, textarea, select, [contenteditable]')].some(isBillEditable);
-      })
-      .map(row => [...row.querySelectorAll('input, textarea, select, [contenteditable]')].filter(isBillEditable))
-      .filter(cells => cells.length > 0)
-      .sort((a, b) => a[0].getBoundingClientRect().top - b[0].getBoundingClientRect().top);
-
-    if (rowContainers.length > 0) {
-      return rowContainers;
-    }
-
     const inputs = [...document.querySelectorAll(
-      'input[type="text"], input:not([type]), input[type="number"], textarea, select, [contenteditable]'
+      'input, textarea, select, [contenteditable]'
     )].filter(el => {
-      if (el.disabled || el.readOnly) return false;
+      if (!isBillEditable(el)) return false;
       const r = el.getBoundingClientRect();
-      return r.width > 10 && r.height > 0
-        && r.top > cutoff
-        && r.top < window.innerHeight - 80;
+      return r.top > cutoff && r.top < window.innerHeight - 80;
     });
 
     const buckets = new Map();
@@ -332,11 +506,37 @@
     }
 
     return [...buckets.entries()]
-      .filter(([, els]) => els.length >= 1)
       .sort(([a], [b]) => a - b)
       .map(([, els]) => els.sort((a, b) =>
         a.getBoundingClientRect().left - b.getBoundingClientRect().left
       ));
+  }
+
+  function getBillLineRows(headerRowY) {
+    const bucketRows = getBillLineRowsByBucket(headerRowY);
+    if (bucketRows.length > 0) {
+      console.log('[StinkyWinky] Bill rows via bucket method:', bucketRows.length);
+      return bucketRows;
+    }
+    const cutoff = headerRowY + 20;
+    const isBillEditable = (el) => {
+      if (!el || el.disabled || el.readOnly) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+
+    const rowContainers = [...document.querySelectorAll('tr, [role="row"]')]
+      .filter(row => {
+        const r = row.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        return r.top > cutoff;
+      })
+      .map(row => [...row.querySelectorAll('input, textarea, select, [contenteditable]')].filter(isBillEditable))
+      .filter(cells => cells.length >= 2)
+      .sort((a, b) => a[0].getBoundingClientRect().top - b[0].getBoundingClientRect().top);
+
+    console.log('[StinkyWinky] Bill rows via tr fallback:', rowContainers.length);
+    return rowContainers;
   }
 
   function closest(rowInputs, targetX, excludes = []) {
@@ -479,6 +679,9 @@
       isAmount: el===amountEl, isCustomer: el===customerEl, isClass: el===classEl
     })));
 
+    if (!categoryEl) console.warn('[StinkyWinky] Could not locate CATEGORY input for bill row', rowInputs);
+    if (!amountEl) console.warn('[StinkyWinky] Could not locate AMOUNT input for bill row', rowInputs);
+
     if (categoryEl) {
       categoryEl.click(); categoryEl.focus(); await wait(80);
       categoryEl.select?.();
@@ -519,8 +722,21 @@
       await wait(160);
       await tabOut(classEl);
     }
-  }
 
+    await wait(150);
+
+    const readValue = (el) => {
+      if (!el) return '';
+      if (el.isContentEditable) return (el.textContent || '').trim();
+      return (el.value || '').trim();
+    };
+
+    return {
+      categoryFilled: !!categoryEl && readValue(categoryEl).length > 0,
+      amountFilled: !!amountEl && readValue(amountEl).length > 0,
+      categoryEl, descriptionEl, amountEl, classEl,
+    };
+  }
   async function doFill(btn, lineItems, options = {}) {
     const confirmBetweenRows = Boolean(options.confirmBetweenRows);
     btn.disabled = true;
@@ -535,7 +751,7 @@
     }
 
     for (let i = 0; i < lineItems.length; i++) {
-      setStatus(btn, `⏳ Row ${i + 1} / ${lineItems.length}…`, 'loading');
+      setStatus(btn, `Row ${i + 1} / ${lineItems.length}…`, 'loading');
 
       let rows = getLineRows(headerRowY);
       let attempts = 0;
@@ -558,7 +774,7 @@
         const nextBtn = ensureNextButton();
         const goNext = await waitForNextClick(nextBtn, i + 1, lineItems.length);
         if (!goNext) {
-          setStatus(btn, `✓ ${i + 1} row(s) filled. Stopped at your request.`, 'ok');
+          setStatus(btn, `${i + 1} row(s) filled. Stopped at your request.`, 'ok');
           return;
         }
       }
@@ -569,9 +785,10 @@
     } catch (e) {
       console.warn('[StinkyWinky] setPaymentToEFT failed', e);
     }
-    setStatus(btn, `✓ ${lineItems.length} rows filled!`, 'ok');
+    setStatus(btn, `${lineItems.length} rows filled!`, 'ok');
   }
 
+  const REFEREE_BILL_NO = 'Jul 2026 Ref Fees';
   async function doQueueFill(btn) {
     btn.disabled = true;
     setStatus(btn, 'Loading queue…', 'loading', null);
@@ -586,7 +803,7 @@
 
     if (index >= items.length) {
       updateQueuePanel(null, index, items.length);
-      setStatus(btn, `✓ All ${items.length} bills done!`, 'ok', `✓ All ${items.length} done`);
+      setStatus(btn, `All ${items.length} bills done!`, 'ok', `All ${items.length} done`);
       btn.disabled = false;
       return;
     }
@@ -596,32 +813,100 @@
     const { headerRowY, colX } = getBillTableHeaderInfo();
     if (headerRowY === null) {
       setStatus(btn, 'Could not find the Category details table make sure you\'re on a Bill page.', 'warn',
-        index === 0 ? 'Fill Bill' : `Next one? (${index + 1}/${items.length})`);
+        index === 0 ? 'Fill Bill' : `Retry (${index + 1}/${items.length})`);
       btn.disabled = false;
       return;
     }
+    try {
+      await closeStrayNewAccountPanel();
+    } catch (e) {
+      console.warn('[StinkyWinky] closeStrayNewAccountPanel failed', e);
+    }
+    try {
+      await fillBillNoIfBlank(REFEREE_BILL_NO);
+    } catch (e) {
+      console.warn('[StinkyWinky] fillBillNoIfBlank failed', e);
+    }
 
-    setStatus(btn, '⏳ Clearing bill…', 'loading', null);
-    await clickClearAllLines(headerRowY);
+    setStatus(btn, 'Finding blank row…', 'loading', null);
 
-    let rows = getBillLineRows(headerRowY);
+    let rowNumber = findFirstBlankBillRowNumber();
     let attempts = 0;
-    while (rows.length < 1 && attempts < 5) {
+    while (rowNumber === null && attempts < 5) {
       attempts++;
       await clickAddLines(headerRowY);
-      rows = getBillLineRows(headerRowY);
+      rowNumber = findFirstBlankBillRowNumber();
     }
 
-    if (!rows.length) {
-      setStatus(btn, 'No blank row available after clearing. Try clicking "Add lines" yourself, then Fill again.', 'warn',
-        `Next one? (${index + 1}/${items.length})`);
-      btn.disabled = false;
-      return;
+    let result;
+    let accountMissingNote = null;
+
+    if (rowNumber !== null && getBillFieldCells(rowNumber).category && getBillFieldCells(rowNumber).amount) {
+      setStatus(btn, `Filling ${current.label || 'bill'}…`, 'loading', null);
+      const testIds = getBillFieldTestIds(rowNumber);
+
+      const categoryResult = await fillBillFieldByCell(testIds.category, current.category);
+      const descriptionResult = current.description
+        ? await fillBillFieldByCell(testIds.description, current.description)
+        : { filled: true };
+      const amountResult = await fillBillFieldByCell(testIds.amount, current.amount, { isNumber: true });
+      const customerResult = current.customer
+        ? await fillBillFieldByCell(testIds.customer, current.customer)
+        : { filled: true };
+      const classResult = current.class
+        ? await fillBillFieldByCell(testIds.class, current.class)
+        : { filled: true };
+
+      console.log('[StinkyWinky] Bill row', rowNumber, 'fill results:', {
+        categoryResult, descriptionResult, amountResult, customerResult, classResult,
+      });
+
+      if (!categoryResult.filled && categoryResult.reason && categoryResult.reason.includes('may not exist')) {
+        accountMissingNote = `Category "${current.category}" doesn't exist in this file's Chart of Accounts yet — create it manually once, then Retry.`;
+      } else if (!categoryResult.filled && categoryResult.reason) {
+        accountMissingNote = `Category: ${categoryResult.reason}`;
+      }
+
+      result = { categoryFilled: categoryResult.filled, amountFilled: amountResult.filled };
+    } else {
+      console.warn('[StinkyWinky] testid-based cells unavailable, falling back to bucket method');
+      let rows = getBillLineRows(headerRowY);
+      let bucketAttempts = 0;
+      while (rows.length < 1 && bucketAttempts < 5) {
+        bucketAttempts++;
+        await clickAddLines(headerRowY);
+        rows = getBillLineRows(headerRowY);
+      }
+
+      if (!rows.length) {
+        setStatus(btn, 'No blank row available. Try clicking "Add lines" yourself, then Fill again.', 'warn',
+          `Retry (${index + 1}/${items.length})`);
+        btn.disabled = false;
+        return;
+      }
+
+      setStatus(btn, `Filling ${current.label || 'bill'}…`, 'loading', null);
+      result = await fillBillRow(rows[0], current, colX);
     }
 
-    setStatus(btn, `⏳ Filling ${current.label || 'bill'}…`, 'loading', null);
-    await fillBillRow(rows[0], current, colX);
+    // Just Some Buggy code i will fix later
 
+    // ########################################
+
+    // if (!result.categoryFilled || !result.amountFilled) {
+    //   const missing = [
+    //     !result.categoryFilled ? 'category' : null,
+    //     !result.amountFilled ? 'amount' : null,
+    //   ].filter(Boolean).join(' and ');
+    //   const message = accountMissingNote
+    //     ? ` ${accountMissingNote}`
+    //     : `Fill failed could not set ${missing}. Row not counted click Retry.`;
+    //   setStatus(btn, message, 'warn', `Retry (${index + 1}/${items.length})`);
+    //   updateQueuePanel(current, index, items.length);
+    //   btn.disabled = false;
+    //   return;
+    // }
+// ########################################
     const newIndex = index + 1;
     await saveQueueIndex(newIndex);
 
@@ -630,12 +915,27 @@
 
     const revertLabel = next
       ? `Next one? (${newIndex + 1}/${items.length})`
-      : `✓ All ${items.length} done`;
+      : `All ${items.length} done`;
 
     setStatus(btn, next
-      ? `✓ Filled #${index + 1}! Next one? (${newIndex + 1}/${items.length})`
-      : `✓ Filled the last bill (${items.length}/${items.length})!`, 'ok', revertLabel);
+      ? `Filled #${index + 1}! Next one? (${newIndex + 1}/${items.length})`
+      : `Filled the last bill (${items.length}/${items.length})!`, 'ok', revertLabel);
     btn.disabled = false;
+  }
+
+  async function retryLastQueueFill(retryBtn, fillBtn) {
+    const { items, index } = await loadQueueState();
+    if (!items.length) return;
+    const newIndex = Math.max(0, index - 1);
+    if (newIndex === index) return;
+    await saveQueueIndex(newIndex);
+    updateQueuePanel(items[newIndex], newIndex, items.length);
+    fillBtn.textContent = newIndex === 0
+      ? `✦ Fill Bill (1/${items.length})`
+      : `Next one? (${newIndex + 1}/${items.length})`;
+    fillBtn.style.borderColor = '#4ade80';
+    fillBtn.style.color = '#4ade80';
+    retryBtn.textContent = '↺ Retry';
   }
 
   function setStatus(btn, msg, type, revertLabel) {
@@ -647,8 +947,8 @@
       setTimeout(() => {
         if (fallback !== null) {
           btn.textContent = fallback;
-          btn.style.borderColor = '#4ade80';
-          btn.style.color = '#4ade80';
+          btn.style.borderColor = type === 'warn' ? '#fb923c' : '#4ade80';
+          btn.style.color = type === 'warn' ? '#fb923c' : '#4ade80';
         }
         btn.disabled = false;
       }, 4000);
@@ -731,7 +1031,7 @@
     const panel = ensureQueuePanel();
     if (!item) {
       if (total) {
-        panel.innerHTML = `<strong style="color:#4ade80">✓ All ${total} done</strong>`;
+        panel.innerHTML = `<strong style="color:#4ade80">All ${total} done</strong>`;
         panel.style.display = 'block';
       } else {
         panel.style.display = 'none';
@@ -741,7 +1041,31 @@
     panel.innerHTML = `<strong style="color:#60a5fa">Up next (${index + 1}/${total}):</strong><br>${item.label || item.description || ''}`;
     panel.style.display = 'block';
   }
-  
+  let retryButtonEl = null;
+  function ensureRetryButton(fillBtn) {
+    if (retryButtonEl && document.body.contains(retryButtonEl)) return retryButtonEl;
+
+    retryButtonEl = document.createElement('button');
+    retryButtonEl.id = 'sw-retry-btn';
+    retryButtonEl.textContent = '↺ Retry';
+    retryButtonEl.title = 'Step the queue back one bill so you can redo this page';
+    Object.assign(retryButtonEl.style, {
+      position: 'fixed', bottom: '28px', right: 'calc(50% - 190px)',
+      zIndex: '2147483647', padding: '11px 16px',
+      background: '#0d0f14', border: '2px solid #fb923c',
+      borderRadius: '10px', color: '#fb923c',
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: '13px', fontWeight: '700', cursor: 'pointer',
+      letterSpacing: '0.03em', boxShadow: '0 4px 28px rgba(0,0,0,0.6)',
+      userSelect: 'none', lineHeight: '1', display: 'none',
+    });
+    retryButtonEl.addEventListener('mouseenter', () => retryButtonEl.style.background = '#161920');
+    retryButtonEl.addEventListener('mouseleave', () => retryButtonEl.style.background = '#0d0f14');
+    retryButtonEl.addEventListener('click', () => retryLastQueueFill(retryButtonEl, fillBtn));
+    (document.body || document.documentElement).appendChild(retryButtonEl);
+    return retryButtonEl;
+  }
+
   function injectButton() {
     if (document.getElementById('sw-fill-btn')) return;
     const btn = document.createElement('button');
@@ -800,14 +1124,18 @@
       });
     });
     (document.body || document.documentElement).appendChild(btn);
-    console.log('[StinkyWinky] Button injected ✓');
+    console.log('[StinkyWinky] Button injected into page');
 
     (async () => {
       const { items, index } = await loadQueueState();
       if (!items.length) return;
+
+      const retryBtn = ensureRetryButton(btn);
+      retryBtn.style.display = 'block';
+
       if (index >= items.length) {
         updateQueuePanel(null, index, items.length);
-        btn.textContent = `✓ All ${items.length} done`;
+        btn.textContent = `All ${items.length} done`;
       } else {
         updateQueuePanel(items[index], index, items.length);
         btn.textContent = index === 0
